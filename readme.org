@@ -13,7 +13,7 @@ In any text field in any application, one can summon Emacs to edit text:
 1. User is in a non-Emacs application, and presses the bound keys (see below).
 2. Emacs opens a buffer for editing.
 3. User edits buffer via Emacs.
-4. User presses =C-c C-c=, sending the Emacs buffer back to the originating application window.
+4. User presses =C-c C-c= to send the Emacs buffer back to the originating application window, or =C-c C-k= to cancel the edit session.
 
 * Installation
 
@@ -52,6 +52,29 @@ Load the =hammerspoon.el= file in Emacs.
 
 #+begin_src emacs-lisp :lexical no
   (load "~/.hammerspoon/Spoons/editWithEmacs.spoon/hammerspoon.el")
+
+  ;; Optional: show edit buffers in a dedicated frame and close that frame
+  ;; again when pressing C-c C-c or C-c C-k.
+  ;; (setq hammerspoon-edit-display 'dedicated-frame)
+
+  ;; Optional: choose the editing mode.
+  ;; (setq hammerspoon-buffer-mode 'markdown)
+  ;; (setq hammerspoon-buffer-mode 'org)
+  ;; (setq hammerspoon-buffer-mode 'text)
+
+  ;; Optional: tune the dedicated frame.
+  ;; (setq hammerspoon-edit-dedicated-frame-title "Edit with Emacs")
+  ;; (setq hammerspoon-edit-dedicated-frame-width 100)
+  ;; (setq hammerspoon-edit-dedicated-frame-height 32)
+  ;; (setq hammerspoon-edit-dedicated-frame-left 120)
+  ;; (setq hammerspoon-edit-dedicated-frame-top 80)
+  ;; (setq hammerspoon-edit-dedicated-frame-parameters
+  ;;       '((undecorated . nil)
+  ;;         (auto-raise . t)))
+
+  ;; Optional: skip the confirmation prompt for C-c C-k even when the
+  ;; buffer has been modified.
+  ;; (setq hammerspoon-edit-confirm-cancel nil)
 #+end_src
 
 * Testing installation
@@ -60,17 +83,36 @@ To test if you Hammerspoon works from Emacs, call =hammerspoon-test= (e.g., =M-x
 
 * How to use
 
-With the above keybindings, when you press =Cmd= + =Alt= + =Ctrl= + =e=, Hammerspoon will copy the content of the current application’s focus, open an Emacs buffer, and paste those contents into the buffer.  You then edit the that Emacs buffer and press =C-c C-c= to send that back to the originating window.
+Using the sample keybindings shown above:
 
-If you press =Shift= + =Cmd= + =Alt= + =Ctrl= + =e=, Hammerspoon cuts the current selected text, and pastes that into the buffer.  When you finish editing, Hammerspoon will paste the content of the buffer; which will replace the selected text.
+- Press =Alt= + =1= to edit the current selection. This uses =Cmd-x= to cut the selection, opens an Emacs buffer, and pastes the selected text into that buffer. When you press =C-c C-c= in Emacs, Hammerspoon pastes the edited text back into the original application, replacing the removed selection. Press =C-c C-k= to cancel; if you have modified the Emacs buffer, you will be asked for confirmation before the removed selection is restored.
+- Press =Alt= + =2= to edit the entire field. This uses =Cmd-a= followed by =Cmd-c= to copy all text in the focused field, opens an Emacs buffer, and returns the edited text to the original application when you press =C-c C-c=. Press =C-c C-k= to cancel; if you have modified the Emacs buffer, you will be asked for confirmation before the original field contents are left unchanged.
+- The edit buffer mode can be selected with =hammerspoon-buffer-mode= and supports =markdown=, =org=, and =text=. You can also press =C-c m= inside the edit buffer to cycle through those three modes.
+- By default, the edit buffer is shown in the current Emacs frame. Set =hammerspoon-edit-display= to =dedicated-frame= if you prefer a separate frame for each edit session; in that mode, both =C-c C-c= and =C-c C-k= close the dedicated frame after finishing.
+- Dedicated frame appearance can be tuned with =hammerspoon-edit-dedicated-frame-title=, =hammerspoon-edit-dedicated-frame-width=, =hammerspoon-edit-dedicated-frame-height=, =hammerspoon-edit-dedicated-frame-left=, =hammerspoon-edit-dedicated-frame-top=, and =hammerspoon-edit-dedicated-frame-parameters=.
+
+If the target application does not support standard macOS cut/copy shortcuts, or if no text is selected when using =edit_selection=, the transfer to Emacs may fail and Hammerspoon will leave the original clipboard unchanged. For =edit_all= on an empty field, the spoon now prefers opening an empty Emacs buffer instead of accidentally inserting stale clipboard text.
 
 * Limitations
 
 - This method is non-reentrant. This means you can only edit one field at a time. You do not need to send the text back to the text-field.
   You can use edit-with-emacs again without any undesirable effect.
-- It is currently sending commands directly to emacs via the keyboard. Thus, emacs should be ready to accept commands
+- It depends on standard macOS clipboard shortcuts (=Cmd-a=, =Cmd-c=, =Cmd-x=, and =Cmd-v=). Applications with custom key handling may not work reliably.
+- It is currently sending commands directly to emacs via the keyboard. Thus, emacs should be ready to accept commands.
 - If something goes wrong and the text does not appear, you can retrieve it from emacs. Switch to the _hs_edit buffer and you will see the text you were editing.
-  This buffer will be reused
+  This buffer will be reused.
+
+* Troubleshooting
+
+Hammerspoon writes debug messages for this spoon to its Console. Open the Hammerspoon Console and look for lines beginning with =editWithEmacs:=.
+
+Common failure cases:
+
+- =An edit session is already active=: a previous edit session has not completed yet. Finish it with =C-c C-c= or cancel it with =C-c C-k= in Emacs, or reload the spoon if the session got stuck.
+- =Unable to cut the current selection=: no text was selected, or the target application does not support standard =Cmd-x= behavior.
+- =Unable to copy all text=: the target field may not support =Cmd-a= / =Cmd-c= in the normal macOS way.
+- =Unable to start Emacs= or =Unable to focus Emacs=: verify your =openEditorShellCommand=, your =emacsclient= setup, and that an Emacs application instance can be activated by macOS.
+- =Window to send back text does not exist any more=: the original application window was closed or replaced before the edited contents were returned.
 
 * Bugs/fixes?
 

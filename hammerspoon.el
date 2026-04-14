@@ -34,19 +34,165 @@
 ;;; Code:
 
 
-(defvar hammerspoon-buffer-mode 'markdown-mode
-  "Name of major mode for hammerspoon editing")
+(defgroup hammerspoon nil
+  "Edit text in macOS applications via Hammerspoon."
+  :group 'external)
 
-(defvar hammerspoon-buffer-name "*hammerspoon_edit*"
-  "Name of the buffer used to edit in emacs.")
+(defcustom hammerspoon-buffer-mode 'markdown
+  "Major mode used for Hammerspoon editing buffers.
+
+Choose among `markdown', `org', and `text'."
+  :type '(choice (const :tag "Markdown" markdown)
+                 (const :tag "Org" org)
+                 (const :tag "Text" text))
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-buffer-name "*hammerspoon_edit*"
+  "Name of the buffer used to edit in emacs."
+  :type 'string
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-display 'current-frame
+  "How to display the Hammerspoon editing buffer.
+
+When set to `current-frame', reuse the currently selected frame.
+When set to `dedicated-frame', show the editing buffer in a dedicated
+frame and close that frame after `hammerspoon-edit-end'."
+  :type '(choice (const :tag "Current frame" current-frame)
+                 (const :tag "Dedicated frame" dedicated-frame))
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-dedicated-frame-title "hammerspoon edit"
+  "Title used for dedicated Hammerspoon edit frames."
+  :type 'string
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-dedicated-frame-width nil
+  "Width of dedicated Hammerspoon edit frames.
+
+When nil, let Emacs choose the width."
+  :type '(choice (const :tag "Default" nil)
+                 integer)
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-dedicated-frame-height nil
+  "Height of dedicated Hammerspoon edit frames.
+
+When nil, let Emacs choose the height."
+  :type '(choice (const :tag "Default" nil)
+                 integer)
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-dedicated-frame-left nil
+  "Left position of dedicated Hammerspoon edit frames.
+
+When nil, let Emacs choose the horizontal position."
+  :type '(choice (const :tag "Default" nil)
+                 integer)
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-dedicated-frame-top nil
+  "Top position of dedicated Hammerspoon edit frames.
+
+When nil, let Emacs choose the vertical position."
+  :type '(choice (const :tag "Default" nil)
+                 integer)
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-dedicated-frame-parameters nil
+  "Additional frame parameters used for dedicated Hammerspoon edit frames.
+
+These parameters are merged after the standard title, size, and position
+settings, so they can be used for further customization."
+  :type '(alist :key-type symbol :value-type sexp)
+  :group 'hammerspoon)
+
+(defcustom hammerspoon-edit-confirm-cancel t
+  "When non-nil, ask for confirmation before canceling a modified edit session."
+  :type 'boolean
+  :group 'hammerspoon)
+
+(defun hammerspoon--buffer-mode-function ()
+  "Resolve `hammerspoon-buffer-mode' to a major mode function."
+  (pcase hammerspoon-buffer-mode
+    ('markdown 'markdown-mode)
+    ('org 'org-mode)
+    ('text 'text-mode)
+    (_ 'text-mode)))
+
+(defun hammerspoon--activate-buffer-mode ()
+  "Activate `hammerspoon-buffer-mode' with a safe fallback."
+  (let ((mode-function (hammerspoon--buffer-mode-function)))
+    (if (fboundp mode-function)
+        (funcall mode-function)
+      (text-mode))))
 
 (defvar hammerspoon-edit-minor-map nil
   "Keymap used in hammer-edit-minor-mode.")
+
+(defvar-local hammerspoon-edit-frame nil
+  "Frame displaying the active Hammerspoon editing buffer.")
+
+(defun hammerspoon--dedicated-frame-parameters ()
+  "Build frame parameters for dedicated Hammerspoon edit frames."
+  (append
+   (delq nil
+         `((hammerspoon-edit-frame . t)
+           (minibuffer . t)
+           (name . ,hammerspoon-edit-dedicated-frame-title)
+           ,(and hammerspoon-edit-dedicated-frame-width
+                 `(width . ,hammerspoon-edit-dedicated-frame-width))
+           ,(and hammerspoon-edit-dedicated-frame-height
+                 `(height . ,hammerspoon-edit-dedicated-frame-height))
+           ,(and hammerspoon-edit-dedicated-frame-left
+                 `(left . ,hammerspoon-edit-dedicated-frame-left))
+           ,(and hammerspoon-edit-dedicated-frame-top
+                 `(top . ,hammerspoon-edit-dedicated-frame-top))))
+   hammerspoon-edit-dedicated-frame-parameters))
+
+(defun hammerspoon--make-dedicated-frame ()
+  "Create and return a dedicated frame for Hammerspoon editing."
+  (let ((frame (make-frame (hammerspoon--dedicated-frame-parameters))))
+    (select-frame-set-input-focus frame)
+    frame))
+
+(defun hammerspoon--display-edit-buffer (buffer)
+  "Display BUFFER according to `hammerspoon-edit-display'."
+  (if (eq hammerspoon-edit-display 'dedicated-frame)
+      (let* ((frame (or (and (frame-live-p hammerspoon-edit-frame)
+                             hammerspoon-edit-frame)
+                        (hammerspoon--make-dedicated-frame)))
+             (window (frame-selected-window frame)))
+        (setq-local hammerspoon-edit-frame frame)
+        (select-frame-set-input-focus frame)
+        (set-window-buffer window buffer)
+        (set-window-dedicated-p window t))
+    (setq-local hammerspoon-edit-frame nil)
+    (switch-to-buffer buffer)))
+
+(defun hammerspoon--close-edit-frame ()
+  "Close the dedicated Hammerspoon edit frame for the current buffer."
+  (let ((frame hammerspoon-edit-frame))
+    (setq-local hammerspoon-edit-frame nil)
+    (when (frame-live-p frame)
+      (delete-frame frame))))
+
+(defun hammerspoon--dismiss-edit-buffer ()
+  "Dismiss the active Hammerspoon edit buffer from the current window."
+  (let ((frame hammerspoon-edit-frame))
+    (if (frame-live-p frame)
+        (hammerspoon--close-edit-frame)
+      (let ((buffer (current-buffer))
+            (window (selected-window)))
+        (bury-buffer buffer)
+        (unless (eq (window-buffer window) buffer)
+          (set-window-buffer window (other-buffer buffer t)))))))
 
 (unless hammerspoon-edit-minor-map
   (let ((map (make-sparse-keymap)))
 
     (define-key map (kbd "C-c C-c") 'hammerspoon-edit-end)
+    (define-key map (kbd "C-c C-k") 'hammerspoon-edit-cancel)
     (define-key map (kbd "C-c m")   'hammerspoon-toggle-mode)
     (define-key map (kbd "C-c h")   'hammerspoon-test) ;; for testing
 
@@ -64,23 +210,36 @@
   )
 
 (defun hammerspoon-toggle-mode ()
-  "Toggle from Markdown Mode to Org Mode."
+  "Cycle the edit buffer major mode through Markdown, Org, and Text."
   (interactive)
-  (if (string-equal "markdown-mode" (format "%s" major-mode))
-      (org-mode)
-    (markdown-mode))
+  (cond
+   ((derived-mode-p 'markdown-mode)
+    (org-mode))
+   ((derived-mode-p 'org-mode)
+    (text-mode))
+   (t
+    (if (fboundp 'markdown-mode)
+        (markdown-mode)
+      (text-mode))))
   (hammerspoon-edit-minor-mode))
 
 (defun hammerspoon-do (command)
   "Send Hammerspoon the given COMMAND."
   (interactive "sHammerspoon Command:")
-  (setq hs-binary (executable-find "hs"))
-  (if hs-binary
-      (call-process hs-binary
-                    nil 0 nil
-                    "-c"
-                    command)
-    (message "Hammerspoon hs executable not found. Make sure you hammerspoon has loaded the ipc module")))
+  (let ((hs-binary (executable-find "hs")))
+    (if hs-binary
+        (call-process hs-binary
+                      nil 0 nil
+                      "-c"
+                      command)
+      (message "Hammerspoon hs executable not found. Make sure you hammerspoon has loaded the ipc module"))))
+
+(defun hammerspoon--clipboard-text ()
+  "Return the current system clipboard text without consulting `kill-ring'."
+  (when (display-graphic-p)
+    (condition-case nil
+        (gui-get-selection 'CLIPBOARD 'STRING)
+      (error nil))))
 
 (defun hammerspoon-alert (message)
   "Show given MESSAGE via Hammerspoon's alert system."
@@ -98,20 +257,34 @@ If you see a message, Hammerspoon is working correctly."
   (interactive)
   (mark-whole-buffer)
   (call-interactively 'kill-ring-save)
-  (hammerspoon-do (concat "spoon.editWithEmacs:endEditing(False)"))
-  (previous-buffer))
+  (deactivate-mark)
+  (hammerspoon-do "spoon.editWithEmacs:endEditing()")
+  (hammerspoon--dismiss-edit-buffer))
+
+(defun hammerspoon-edit-cancel ()
+  "Cancel the active Hammerspoon edit session."
+  (interactive)
+  (when (or (not hammerspoon-edit-confirm-cancel)
+            (not (buffer-modified-p))
+            (yes-or-no-p "Discard changes and cancel this Hammerspoon edit session? "))
+    (hammerspoon-do "spoon.editWithEmacs:cancelEditing()")
+    (hammerspoon--dismiss-edit-buffer)))
 
 (defun hammerspoon-edit-begin ()
   "Receive, from Hammerspoon, text to edit in Emacs"
   (interactive)
-  (let ((hs-edit-buffer (get-buffer-create hammerspoon-buffer-name)))
-    (switch-to-buffer hs-edit-buffer)
-    (erase-buffer) ; Ensure we have a clean buffer
-    (yank)
-    (funcall hammerspoon-buffer-mode)
-    (hammerspoon-edit-minor-mode)
-    (message "Type C-c C-c to send back to originating window")
-    (exchange-point-and-mark)))
+  (let ((hs-edit-buffer (get-buffer-create hammerspoon-buffer-name))
+        (transfer-text (hammerspoon--clipboard-text)))
+    (with-current-buffer hs-edit-buffer
+      (hammerspoon--display-edit-buffer hs-edit-buffer)
+      (erase-buffer) ; Ensure we have a clean buffer
+      (when transfer-text
+        (insert transfer-text))
+      (goto-char (point-min))
+      (set-buffer-modified-p nil)
+      (hammerspoon--activate-buffer-mode)
+      (hammerspoon-edit-minor-mode))
+    (message "Type C-c C-c to send back to originating window")))
 
 
 (provide 'hammerspoon)
