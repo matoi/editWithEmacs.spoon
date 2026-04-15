@@ -241,9 +241,14 @@ settings, so they can be used for further customization."
         (gui-get-selection 'CLIPBOARD 'STRING)
       (error nil))))
 
+(defun hammerspoon--lua-quote-single (str)
+  "Escape STR for use inside a Lua single-quoted string literal."
+  (replace-regexp-in-string "[\\\\']" "\\\\\\&" (or str "")))
+
 (defun hammerspoon-alert (message)
   "Show given MESSAGE via Hammerspoon's alert system."
-  (hammerspoon-do (concat "hs.alert.show('" message "', 1)")))
+  (hammerspoon-do
+   (concat "hs.alert.show('" (hammerspoon--lua-quote-single message) "', 1)")))
 
 (defun hammerspoon-test ()
   "Show a test message via Hammerspoon's alert system.

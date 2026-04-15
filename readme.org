@@ -81,6 +81,16 @@ Load the =hammerspoon.el= file in Emacs.
 
 To test if you Hammerspoon works from Emacs, call =hammerspoon-test= (e.g., =M-x hammerspoon-test=).
 
+** Automated tests
+
+Run the Emacs Lisp test suite in batch mode:
+
+#+begin_src sh
+emacs --batch -Q -L . -l test-hammerspoon.el -f ert-run-tests-batch-and-exit
+#+end_src
+
+This covers mode resolution, buffer setup, frame parameters, Lua quoting (including injection prevention), keymap bindings, cancel confirmation, and edit-end flow.
+
 * How to use
 
 Using the sample keybindings shown above:
