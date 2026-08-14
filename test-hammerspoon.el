@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'cl-lib)
 (require 'hammerspoon)
 
 ;;; --- hammerspoon--buffer-mode-function ---
@@ -51,6 +52,23 @@
       (should (derived-mode-p 'text-mode)))))
 
 ;;; --- hammerspoon--lua-quote-single ---
+
+(ert-deftest test-hammerspoon-do/success ()
+  "A zero hs exit status is reported as success."
+  (cl-letf (((symbol-function 'executable-find) (lambda (_) "/usr/bin/hs"))
+            ((symbol-function 'call-process) (lambda (&rest _) 0)))
+    (should (hammerspoon-do "return true"))))
+
+(ert-deftest test-hammerspoon-do/failure ()
+  "A nonzero hs exit status is reported as failure."
+  (cl-letf (((symbol-function 'executable-find) (lambda (_) "/usr/bin/hs"))
+            ((symbol-function 'call-process) (lambda (&rest _) 1)))
+    (should-not (hammerspoon-do "error('test')"))))
+
+(ert-deftest test-hammerspoon-do/missing-cli ()
+  "A missing hs CLI is reported as failure."
+  (cl-letf (((symbol-function 'executable-find) (lambda (_) nil)))
+    (should-not (hammerspoon-do "return true"))))
 
 (ert-deftest test-lua-quote-single/plain ()
   "Plain string passes through unchanged."
@@ -179,6 +197,42 @@
           (should (= (point) (point-min))))
         (kill-buffer buf)))))
 
+(ert-deftest test-edit-begin/refuses-to-overwrite-modified-buffer ()
+  "A stale edit buffer with unsent changes is preserved."
+  (let* ((hammerspoon-buffer-name "*test-hs-edit-modified*")
+         (buf (get-buffer-create hammerspoon-buffer-name)))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (insert "unsent text"))
+          (cl-letf (((symbol-function 'hammerspoon--clipboard-text)
+                     (lambda () "new text")))
+            (should-error (hammerspoon-edit-begin) :type 'user-error))
+          (with-current-buffer buf
+            (should (equal (buffer-string) "unsent text"))))
+      (kill-buffer buf))))
+
+(ert-deftest test-clipboard-text/uses-pbpaste-in-terminal ()
+  "Clipboard transfer remains available with a terminal frame selected."
+  (cl-letf (((symbol-function 'executable-find)
+             (lambda (program) (and (equal program "pbpaste") "/usr/bin/pbpaste")))
+            ((symbol-function 'call-process)
+             (lambda (&rest _arguments)
+               (insert "terminal clipboard")
+               0)))
+    (should (equal (hammerspoon--clipboard-text) "terminal clipboard"))))
+
+(ert-deftest test-target-frame/prefers-graphical-frame ()
+  "A graphical frame is preferred over the selected terminal frame."
+  (let ((terminal-frame 'terminal)
+        (graphical-frame 'graphical))
+    (cl-letf (((symbol-function 'selected-frame) (lambda () terminal-frame))
+              ((symbol-function 'frame-list)
+               (lambda () (list terminal-frame graphical-frame)))
+              ((symbol-function 'display-graphic-p)
+               (lambda (&optional frame) (eq frame graphical-frame))))
+      (should (eq (hammerspoon--target-frame) graphical-frame)))))
+
 ;;; --- hammerspoon--dismiss-edit-buffer ---
 
 (ert-deftest test-dismiss/no-frame ()
@@ -241,7 +295,10 @@
         (hammerspoon-edit-display 'current-frame)
         (hs-called nil))
     (cl-letf (((symbol-function 'hammerspoon--clipboard-text) (lambda () "original"))
-              ((symbol-function 'hammerspoon-do) (lambda (cmd) (setq hs-called cmd)))
+              ((symbol-function 'hammerspoon--set-clipboard-text)
+               (lambda (text) (kill-new text) t))
+              ((symbol-function 'hammerspoon-do)
+               (lambda (cmd) (setq hs-called cmd) t))
               ((symbol-function 'hammerspoon--dismiss-edit-buffer) #'ignore))
       (hammerspoon-edit-begin)
       (let ((buf (get-buffer "*test-hs-end*")))
@@ -251,6 +308,31 @@
           ;; Buffer content should be on the kill ring
           (should (equal "original" (car kill-ring))))
         (when (buffer-live-p buf) (kill-buffer buf))))))
+
+(ert-deftest test-edit-end/preserves-buffer-when-hammerspoon-fails ()
+  "A failed IPC request must not dismiss the edit buffer."
+  (let ((dismissed nil))
+    (with-temp-buffer
+      (insert "unsent")
+      (cl-letf (((symbol-function 'hammerspoon--set-clipboard-text) (lambda (_) t))
+                ((symbol-function 'hammerspoon-do) (lambda (_) nil))
+                ((symbol-function 'hammerspoon--dismiss-edit-buffer)
+                 (lambda () (setq dismissed t))))
+        (should-error (hammerspoon-edit-end) :type 'user-error)
+        (should-not dismissed)
+        (should (equal (buffer-string) "unsent"))))))
+
+(ert-deftest test-cancel/preserves-buffer-when-hammerspoon-fails ()
+  "A failed cancel request must not dismiss the edit buffer."
+  (let ((hammerspoon-edit-confirm-cancel nil)
+        (dismissed nil))
+    (with-temp-buffer
+      (insert "unsent")
+      (cl-letf (((symbol-function 'hammerspoon-do) (lambda (_) nil))
+                ((symbol-function 'hammerspoon--dismiss-edit-buffer)
+                 (lambda () (setq dismissed t))))
+        (should-error (hammerspoon-edit-cancel) :type 'user-error)
+        (should-not dismissed)))))
 
 ;;; --- Keymap ---
 

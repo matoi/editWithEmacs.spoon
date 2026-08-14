@@ -30,8 +30,9 @@ obj.emacsAppName = "Emacs"
 obj.clipboardDelayMicros = 200000
 obj.focusDelayMicros = 150000
 
--- Clipboard contents before editWithEmacs took control.
-obj.previousClipboardContents = nil
+-- Complete pasteboard contents before editWithEmacs took control.
+obj.previousClipboardData = nil
+obj.clipboardSaved = false
 
 -- Sentinel placed on the clipboard before requesting transfer text.
 obj.transferClipboardSentinel = nil
@@ -98,7 +99,8 @@ local function isEmacsWindow(window, emacsAppName)
 end
 
 function obj:saveClipboard()
-   self.previousClipboardContents = hs.pasteboard.getContents()
+   self.previousClipboardData = hs.pasteboard.readAllData()
+   self.clipboardSaved = true
 end
 
 function obj:generateTransferClipboardSentinel()
@@ -116,11 +118,23 @@ function obj:clipboardContainsTransferSentinel()
 end
 
 function obj:restoreClipboard()
-   if self.previousClipboardContents == nil then
-      hs.pasteboard.clearContents()
-   else
-      hs.pasteboard.setContents(self.previousClipboardContents)
+   if not self.clipboardSaved then
+      self:log("clipboard restore ignored: no clipboard was saved")
+      return false
    end
+
+   local contents = self.previousClipboardData or {}
+   local ok
+   if next(contents) == nil then
+      ok = hs.pasteboard.clearContents()
+   else
+      ok = hs.pasteboard.writeAllData(contents)
+   end
+
+   if not ok then
+      self:log("clipboard restore failed")
+   end
+   return ok
 end
 
 function obj:copyTextToClipboard(everything)
@@ -170,7 +184,6 @@ function obj:focusSourceWindow(actionDescription)
    if self.currentEditEverything == nil then
       self:log(actionDescription .. " ignored: no active session")
       hs.alert("No active edit session")
-      self:restoreClipboard()
       self:resetState()
       return false
    end
@@ -202,6 +215,8 @@ function obj:resetState()
    self.currentEditEverything = nil
    self.currentTransferContents = nil
    self.transferClipboardSentinel = nil
+   self.previousClipboardData = nil
+   self.clipboardSaved = false
 end
 
 if not hs.ipc.cliStatus() then

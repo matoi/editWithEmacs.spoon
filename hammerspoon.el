@@ -1,4 +1,4 @@
-;;; editWithEmacs.el --- communicate with hammerspoon to editWithEmacs anywhere
+;;; hammerspoon.el --- Edit macOS text fields through Hammerspoon -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2021 Daniel M. German <dmg@turingmachine.org>
 ;;                             Jeremy Friesen <emacs@jeremyfriesen.com>
@@ -33,6 +33,7 @@
 
 ;;; Code:
 
+(require 'seq)
 
 (defgroup hammerspoon nil
   "Edit text in macOS applications via Hammerspoon."
@@ -167,8 +168,22 @@ settings, so they can be used for further customization."
         (select-frame-set-input-focus frame)
         (set-window-buffer window buffer)
         (set-window-dedicated-p window t))
-    (setq-local hammerspoon-edit-frame nil)
-    (switch-to-buffer buffer)))
+    (let ((frame (hammerspoon--target-frame)))
+      (setq-local hammerspoon-edit-frame nil)
+      (with-selected-frame frame
+        (switch-to-buffer buffer))
+      (when (display-graphic-p frame)
+        (select-frame-set-input-focus frame)))))
+
+(defun hammerspoon--target-frame ()
+  "Return the frame in which a Hammerspoon edit should be displayed.
+Prefer the selected frame when it is graphical, then another graphical frame.
+The selected terminal frame is retained only when no graphical frame exists."
+  (let ((selected (selected-frame)))
+    (if (display-graphic-p selected)
+        selected
+      (or (seq-find #'display-graphic-p (frame-list))
+          selected))))
 
 (defun hammerspoon--close-edit-frame ()
   "Close the dedicated Hammerspoon edit frame for the current buffer."
@@ -224,22 +239,55 @@ settings, so they can be used for further customization."
   (hammerspoon-edit-minor-mode))
 
 (defun hammerspoon-do (command)
-  "Send Hammerspoon the given COMMAND."
+  "Send Hammerspoon the given COMMAND and return non-nil on success."
   (interactive "sHammerspoon Command:")
   (let ((hs-binary (executable-find "hs")))
     (if hs-binary
-        (call-process hs-binary
-                      nil 0 nil
-                      "-c"
-                      command)
-      (message "Hammerspoon hs executable not found. Make sure you hammerspoon has loaded the ipc module"))))
+        (condition-case error-data
+            (let ((status (call-process hs-binary nil 0 nil "-c" command)))
+              (if (and (integerp status) (zerop status))
+                  t
+                (message "Hammerspoon command failed with status %s" status)
+                nil))
+          (error
+           (message "Hammerspoon command failed: %s"
+                    (error-message-string error-data))
+           nil))
+      (message "Hammerspoon hs executable not found; enable the hs.ipc CLI")
+      nil)))
 
 (defun hammerspoon--clipboard-text ()
-  "Return the current system clipboard text without consulting `kill-ring'."
-  (when (display-graphic-p)
-    (condition-case nil
-        (gui-get-selection 'CLIPBOARD 'STRING)
-      (error nil))))
+  "Return system clipboard text without consulting `kill-ring'.
+On macOS, use pbpaste so this also works when a terminal frame is selected."
+  (let ((pbpaste (executable-find "pbpaste")))
+    (cond
+     (pbpaste
+      (with-temp-buffer
+        (when (zerop (call-process pbpaste nil t nil))
+          (buffer-string))))
+     ((display-graphic-p)
+      (condition-case nil
+          (gui-get-selection 'CLIPBOARD 'STRING)
+        (error nil))))))
+
+(defun hammerspoon--set-clipboard-text (text)
+  "Put TEXT on the system clipboard and `kill-ring'.
+Return non-nil when the system clipboard was updated."
+  (kill-new text)
+  (let ((pbcopy (executable-find "pbcopy")))
+    (cond
+     (pbcopy
+      (with-temp-buffer
+        (insert text)
+        (zerop (call-process-region (point-min) (point-max)
+                                    pbcopy nil nil nil))))
+     ((display-graphic-p)
+      (condition-case nil
+          (progn
+            (gui-set-selection 'CLIPBOARD text)
+            t)
+        (error nil)))
+     (t nil))))
 
 (defun hammerspoon--lua-quote-single (str)
   "Escape STR for use inside a Lua single-quoted string literal."
@@ -260,11 +308,12 @@ If you see a message, Hammerspoon is working correctly."
 (defun hammerspoon-edit-end ()
   "Send, via Hammerspoon, contents of buffer back to originating window."
   (interactive)
-  (mark-whole-buffer)
-  (call-interactively 'kill-ring-save)
-  (deactivate-mark)
-  (hammerspoon-do "spoon.editWithEmacs:endEditing()")
-  (hammerspoon--dismiss-edit-buffer))
+  (unless (hammerspoon--set-clipboard-text
+           (buffer-substring-no-properties (point-min) (point-max)))
+    (user-error "Could not place the edited text on the system clipboard"))
+  (if (hammerspoon-do "spoon.editWithEmacs:endEditing()")
+      (hammerspoon--dismiss-edit-buffer)
+    (user-error "Could not return text through Hammerspoon; edit buffer preserved")))
 
 (defun hammerspoon-edit-cancel ()
   "Cancel the active Hammerspoon edit session."
@@ -272,8 +321,9 @@ If you see a message, Hammerspoon is working correctly."
   (when (or (not hammerspoon-edit-confirm-cancel)
             (not (buffer-modified-p))
             (yes-or-no-p "Discard changes and cancel this Hammerspoon edit session? "))
-    (hammerspoon-do "spoon.editWithEmacs:cancelEditing()")
-    (hammerspoon--dismiss-edit-buffer)))
+    (if (hammerspoon-do "spoon.editWithEmacs:cancelEditing()")
+        (hammerspoon--dismiss-edit-buffer)
+      (user-error "Could not cancel through Hammerspoon; edit buffer preserved"))))
 
 (defun hammerspoon-edit-begin ()
   "Receive, from Hammerspoon, text to edit in Emacs"
@@ -281,6 +331,8 @@ If you see a message, Hammerspoon is working correctly."
   (let ((hs-edit-buffer (get-buffer-create hammerspoon-buffer-name))
         (transfer-text (hammerspoon--clipboard-text)))
     (with-current-buffer hs-edit-buffer
+      (when (buffer-modified-p)
+        (user-error "Existing Hammerspoon edit buffer contains unsent changes"))
       (hammerspoon--display-edit-buffer hs-edit-buffer)
       (erase-buffer) ; Ensure we have a clean buffer
       (when transfer-text

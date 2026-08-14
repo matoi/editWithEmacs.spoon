@@ -32,10 +32,10 @@ Note, the =.spoon= extension is important.
 Modify your =~/.hammerspoon/init.lua= and add:
 
 #+begin_src lua
--- Optional configuration of beginEditShellCommand
-spoon.editWithEmacs.openEditorShellCommand = "EDITOR -e '(hammerspoon-edit-begin)'"
-
 hs.loadSpoon("editWithEmacs")
+-- Optional configuration after loading the Spoon.
+spoon.editWithEmacs.openEditorShellCommand =
+   "emacsclient --eval '(hammerspoon-edit-begin)' --no-wait"
 if spoon.editWithEmacs then
    local bindings = {
       edit_selection =  { {"alt"}, "1"},
@@ -98,10 +98,14 @@ Using the sample keybindings shown above:
 - Press =Alt= + =1= to edit the current selection. This uses =Cmd-x= to cut the selection, opens an Emacs buffer, and pastes the selected text into that buffer. When you press =C-c C-c= in Emacs, Hammerspoon pastes the edited text back into the original application, replacing the removed selection. Press =C-c C-k= to cancel; if you have modified the Emacs buffer, you will be asked for confirmation before the removed selection is restored.
 - Press =Alt= + =2= to edit the entire field. This uses =Cmd-a= followed by =Cmd-c= to copy all text in the focused field, opens an Emacs buffer, and returns the edited text to the original application when you press =C-c C-c=. Press =C-c C-k= to cancel; if you have modified the Emacs buffer, you will be asked for confirmation before the original field contents are left unchanged.
 - The edit buffer mode can be selected with =hammerspoon-buffer-mode= and supports =markdown=, =org=, and =text=. You can also press =C-c m= inside the edit buffer to cycle through those three modes.
+- If the Emacs server currently has a terminal frame selected, editWithEmacs prefers an existing graphical frame for displaying the edit buffer. Clipboard transfer itself uses the macOS pasteboard and therefore does not depend on the selected frame being graphical.
 - By default, the edit buffer is shown in the current Emacs frame. Set =hammerspoon-edit-display= to =dedicated-frame= if you prefer a separate frame for each edit session; in that mode, both =C-c C-c= and =C-c C-k= close the dedicated frame after finishing.
 - Dedicated frame appearance can be tuned with =hammerspoon-edit-dedicated-frame-title=, =hammerspoon-edit-dedicated-frame-width=, =hammerspoon-edit-dedicated-frame-height=, =hammerspoon-edit-dedicated-frame-left=, =hammerspoon-edit-dedicated-frame-top=, and =hammerspoon-edit-dedicated-frame-parameters=.
 
 If the target application does not support standard macOS cut/copy shortcuts, or if no text is selected when using =edit_selection=, the transfer to Emacs may fail and Hammerspoon will leave the original clipboard unchanged. For =edit_all= on an empty field, the spoon now prefers opening an empty Emacs buffer instead of accidentally inserting stale clipboard text.
+
+The original pasteboard item is saved and restored with all of its available
+UTI representations, rather than retaining only its plain-text form.
 
 * Limitations
 
